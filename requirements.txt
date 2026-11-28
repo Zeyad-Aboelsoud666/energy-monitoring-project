@@ -1,0 +1,11 @@
+# Course versions
+pyspark==4.2.1
+kafka-python==2.2.15
+# PostgreSQL client used inside foreachBatch (upserts) and by the chart script
+psycopg2-binary
+# Charts (PySpark 4.2 does not fully support pandas 3 yet -> stay on 2.x)
+pandas<3
+matplotlib
+# Small helpers: NiFi REST calls (nifi/nifi_flow.py), Spark memory spilling support
+requests
+psutil
