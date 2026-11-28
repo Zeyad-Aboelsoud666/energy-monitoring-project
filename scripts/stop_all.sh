@@ -15,4 +15,8 @@ while nc -z localhost 9092 2>/dev/null; do sleep 1; done
 echo "   stopped"
 
 echo ">> PostgreSQL"
-brew services stop postgresql@16 >/dev/null && echo "   stopped"
+if command -v brew >/dev/null 2>&1; then
+  brew services stop postgresql@16 >/dev/null && echo "   stopped"
+else
+  sudo service postgresql stop && echo "   stopped"     # Linux / WSL
+fi

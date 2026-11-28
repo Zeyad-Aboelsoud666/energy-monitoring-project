@@ -11,22 +11,30 @@ export PROJECT_DIR="${PROJECT_DIR:-${0:A:h:h}}"
 
 # --- Java 21 -----------------------------------------------------------------
 # NiFi 2.x needs Java 21; Spark 4.2 and Kafka 4.3 also run on 21, so one JDK
-# serves everything. We first ask macOS for a registered JDK 21 (Temurin cask),
-# then fall back to Homebrew's openjdk@21 formula (installed without sudo).
-if [[ -z "$JAVA_HOME" ]] || ! "$JAVA_HOME/bin/java" -version 2>&1 | grep -q '"21'; then
-  if /usr/libexec/java_home -v 21 >/dev/null 2>&1; then
-    export JAVA_HOME="$(/usr/libexec/java_home -v 21)"
-  elif [[ -d /opt/homebrew/opt/openjdk@21/libexec/openjdk.jdk/Contents/Home ]]; then
-    export JAVA_HOME=/opt/homebrew/opt/openjdk@21/libexec/openjdk.jdk/Contents/Home
-  fi
+# serves everything. Search order:
+#   macOS: a registered JDK 21 (Temurin), then Homebrew openjdk@21
+#          (/opt/homebrew = Apple Silicon, /usr/local = Intel Mac)
+#   Linux / Windows WSL: apt's openjdk-21 in /usr/lib/jvm
+# Each candidate is checked with `java -version`, because `java_home -v 21`
+# can hand back a newer JDK (e.g. 25) when 21 is not registered with macOS.
+_is_jdk21() { [[ -x "$1/bin/java" ]] && "$1/bin/java" -version 2>&1 | grep -q 'version "21'; }
+if ! _is_jdk21 "$JAVA_HOME"; then
+  for jdk in "$( [[ -x /usr/libexec/java_home ]] && /usr/libexec/java_home -v 21 2>/dev/null )" \
+             /opt/homebrew/opt/openjdk@21/libexec/openjdk.jdk/Contents/Home \
+             /usr/local/opt/openjdk@21/libexec/openjdk.jdk/Contents/Home \
+             /usr/lib/jvm/java-21-openjdk-*(N); do
+    if _is_jdk21 "$jdk"; then export JAVA_HOME="$jdk"; break; fi
+  done
 fi
+unfunction _is_jdk21
 export PATH="$JAVA_HOME/bin:$PATH"
 
 # --- Tool locations ----------------------------------------------------------
 export KAFKA_HOME="${KAFKA_HOME:-$HOME/kafka}"
 export NIFI_HOME="${NIFI_HOME:-$HOME/nifi}"
 # postgresql@16 is "keg-only" in Homebrew, so psql is not on PATH by default.
-export PATH="/opt/homebrew/opt/postgresql@16/bin:$PATH"
+# (On Linux/WSL apt puts psql in /usr/bin already; these folders just don't exist.)
+export PATH="/opt/homebrew/opt/postgresql@16/bin:/usr/local/opt/postgresql@16/bin:$PATH"
 
 # --- Kafka -------------------------------------------------------------------
 export KAFKA_BOOTSTRAP="localhost:9092"
@@ -41,12 +49,15 @@ export NIFI_USER="admin"
 export NIFI_PASSWORD="energyNifi2026"
 
 # --- PostgreSQL --------------------------------------------------------------
-# Homebrew Postgres creates a superuser named after your macOS account with no
-# password, so we connect as $USER over localhost.
+# We connect as $USER over localhost.
+#   macOS (Homebrew): that superuser exists with no password ("trust"), so the
+#                     password below is simply ignored.
+#   Linux / WSL (apt): the README setup creates role $USER with this password.
 export PGHOST="localhost"
 export PGPORT="5432"
 export PGDATABASE="energy_db"
 export PGUSER="${PGUSER:-$USER}"
+export PGPASSWORD="${PGPASSWORD:-energy2026}"
 
 # --- Spark -------------------------------------------------------------------
 # Scala 2.13 builds, matching PySpark 4.2.1 and Kafka 4.3.2 (course versions).

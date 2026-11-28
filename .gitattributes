@@ -1,0 +1,5 @@
+# Keep Unix line endings for shell scripts even if the repo is cloned on Windows,
+# otherwise zsh fails with "\r: command not found".
+*.sh   text eol=lf
+*.py   text eol=lf
+*.sql  text eol=lf

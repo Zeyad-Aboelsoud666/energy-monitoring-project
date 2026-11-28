@@ -32,7 +32,8 @@ PACKAGES = os.environ.get(
     "org.apache.kafka:kafka-clients:4.3.2,"
     "org.postgresql:postgresql:42.7.15")
 
-# PostgreSQL connection (Homebrew Postgres: your macOS user, no password)
+# PostgreSQL connection, values come from scripts/env.sh
+# (macOS Homebrew: your user, password ignored; Linux/WSL: role $USER + PGPASSWORD)
 PG = {
     "host": os.environ.get("PGHOST", "localhost"),
     "port": os.environ.get("PGPORT", "5432"),

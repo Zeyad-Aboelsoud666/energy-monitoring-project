@@ -1,7 +1,8 @@
 # Real-time Energy Consumption Monitoring
 
-Big Data course project — **Kafka → NiFi → Kafka → Spark Structured Streaming → PostgreSQL**, on a MacBook
-(Apple Silicon, macOS, zsh).
+Big Data course project — **Kafka → NiFi → Kafka → Spark Structured Streaming → PostgreSQL**.
+Runs on **macOS** (Apple Silicon or Intel) and on **Windows through WSL2 (Ubuntu)**; the same scripts work
+on both (and on plain Ubuntu Linux).
 
 We stream smart-meter readings from 8 sites (4 homes, 2 office buildings, 2 factories in Egypt), clean them in
 NiFi, and analyse them in real time with Spark:
@@ -52,7 +53,7 @@ db/queries.sql                  the analysis queries for the demo
 batch/rdd_analysis.py           Spark Core: map / reduceByKey, narrow vs wide
 batch/dataframe_sql_analysis.py DataFrame API + temp view + Spark SQL
 batch/report_charts.py          PNG charts from PostgreSQL -> output/charts/
-scripts/                        env, start/stop, topics, producer, spark, checks, demo, reset
+scripts/                        env, check_setup, start/stop, topics, producer, spark, checks, demo, reset
 data/energy_consumption_raw.csv the dataset we were given (dirty, 3 559 rows)
 data/clean_history.csv          clean readings exported from PostgreSQL (batch input)
 docs/STUDY_GUIDE.md             explanations, concepts, 40+ questions, team roles
@@ -60,72 +61,156 @@ docs/STUDY_GUIDE.md             explanations, concepts, 40+ questions, team role
 
 ---
 
-## 1. Mac setup (once)
+## 1. Setup on a new computer (once)
 
-Versions used (= course versions, all verified on this Mac):
+Versions (= course versions, all verified):
 
-| Tool | Version | Installed at |
+| Tool | Version | Where it ends up |
 |---|---|---|
-| Java | **OpenJDK 21** (`brew install openjdk@21`) | `/opt/homebrew/opt/openjdk@21` |
+| Java | **JDK 21** (one JDK for NiFi, Kafka and Spark) | Homebrew / apt |
 | Kafka | **4.3.2** (Scala 2.13), KRaft mode | `~/kafka` |
-| NiFi | **2.13.0** (latest 2.x) | `~/nifi` |
+| NiFi | **2.13.0** | `~/nifi` |
 | Spark / PySpark | **4.2.1** (pip, inside `.venv`) | `.venv` |
 | kafka-python | **2.2.15** | `.venv` |
-| Python | **3.12** | Homebrew |
-| PostgreSQL | **16** (`postgresql@16`) | Homebrew service |
-| JDBC driver | `org.postgresql:postgresql:42.7.15` | downloaded by `--packages` |
+| Python | **3.12** | Homebrew / apt |
+| PostgreSQL | **16** | Homebrew / apt service |
+| JDBC driver | `org.postgresql:postgresql:42.7.15` | downloaded by Spark `--packages` |
 
-**Java 21 for everything** — checked: NiFi 2.13's README requires Java 21; Spark 4.2 supports Java 17/21;
-Kafka 4.3 brokers need Java 17+. All three ran on JDK 21 here, no conflict.
-`brew install --cask temurin@21` needs your **sudo password** (it runs a macOS installer), so we used the
-Homebrew formula `openjdk@21`, which needs none. `scripts/env.sh` finds either one automatically. If you
-prefer Temurin, run the cask command in your own terminal.
+**Java 21 for everything**: NiFi 2.13 requires Java 21; Spark 4.2 supports 17/21; Kafka 4.3 brokers need 17+.
+`scripts/env.sh` finds JDK 21 by itself (even if other Java versions are installed), so you don't have to set
+`JAVA_HOME`. You need about **8 GB RAM** and **4 GB disk** (NiFi alone is ~1.9 GB unpacked) and internet for
+the first run (Spark downloads its Kafka/JDBC jars once).
+
+Pick **1A** (Mac) or **1B** (Windows), then do **1C** (same on both).
+
+### 1A. macOS (any Mac, Apple Silicon or Intel)
+
+Run in **Terminal** (macOS uses zsh by default):
 
 ```bash
-# check what is already there
-brew --version; /usr/libexec/java_home -V; python3.12 --version; psql --version
+# Homebrew, if you don't have it (https://brew.sh)
+/bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"
 
-# install what is missing
-brew install openjdk@21 python@3.12 postgresql@16
+# Java 21, Python 3.12, PostgreSQL 16 (no sudo needed)
+brew install openjdk@21 python@3.12 postgresql@16 git
 brew services start postgresql@16
-
-# Java 21 for every new terminal
-echo 'export JAVA_HOME=/opt/homebrew/opt/openjdk@21/libexec/openjdk.jdk/Contents/Home' >> ~/.zshrc
-
-# Kafka 4.3.2 -> ~/kafka
-curl -O https://dlcdn.apache.org/kafka/4.3.2/kafka_2.13-4.3.2.tgz
-tar -xzf kafka_2.13-4.3.2.tgz && mv kafka_2.13-4.3.2 ~/kafka
-
-# NiFi 2.13.0 -> ~/nifi   (~890 MB)
-curl -O https://dlcdn.apache.org/nifi/2.13.0/nifi-2.13.0-bin.zip
-unzip -q nifi-2.13.0-bin.zip && mv nifi-2.13.0 ~/nifi
-
-# Python environment (from the project folder)
-python3.12 -m venv .venv && source .venv/bin/activate && pip install -r requirements.txt
 ```
 
-`scripts/start_all.sh` does the KRaft first-run formatting for you (the course commands, with `bin/*.sh`
-instead of `bin\windows\*.bat`):
+Homebrew's Postgres already has a superuser named after your Mac account with no password, so there is nothing
+else to configure for the database.
+
+### 1B. Windows 10/11 (WSL2 + Ubuntu 24.04)
+
+The pipeline runs inside Ubuntu on WSL2; you use the **Windows browser** for the NiFi UI.
+
+**1. Install WSL** — open **PowerShell as Administrator**:
+
+```powershell
+wsl --install -d Ubuntu-24.04
+```
+
+Restart when asked, open **Ubuntu** from the Start menu, and create your Linux user name + password.
+Everything below runs in that **Ubuntu terminal**, not in PowerShell.
+
+**2. Install the tools** (Ubuntu 24.04 ships exactly Python 3.12, PostgreSQL 16 and OpenJDK 21):
 
 ```bash
-cd ~/kafka
-KAFKA_CLUSTER_ID=$(bin/kafka-storage.sh random-uuid)
-bin/kafka-storage.sh format --standalone -t $KAFKA_CLUSTER_ID -c config/server.properties
-bin/kafka-server-start.sh config/server.properties
+sudo apt update
+sudo apt install -y openjdk-21-jdk python3.12 python3.12-venv postgresql zsh git curl unzip netcat-openbsd
 ```
 
-**NiFi login:** https://localhost:8443/nifi — user **`admin`**, password **`energyNifi2026`**
-(`start_all.sh` sets it with `bin/nifi.sh set-single-user-credentials admin energyNifi2026`; change both in
-`scripts/env.sh` if you want). Accept the self-signed certificate warning in the browser.
+**3. Create your database user** (the scripts connect as your Linux user with password `energy2026`, set in
+`scripts/env.sh` as `PGPASSWORD`):
 
-> Keep the project in a folder **without spaces** in its path if you can (e.g. `~/energy-monitoring`).
+```bash
+sudo service postgresql start
+sudo -u postgres psql -c "CREATE ROLE $USER LOGIN SUPERUSER PASSWORD 'energy2026';"
+```
+
+**Notes for WSL**
+- Keep the project in your Linux home (`~/energy-monitoring-project`), **not** under `/mnt/c/...`: the Windows
+  drive is slow for Kafka/Spark and breaks the scripts' executable bits.
+- `start_all.sh` / `stop_all.sh` run `sudo service postgresql start|stop`, so they ask for your Linux
+  password once.
+- WSL gives Linux half your RAM by default. With 8 GB total, give it more: create
+  `C:\Users\<you>\.wslconfig` with `[wsl2]` and `memory=6GB` on the next line, then `wsl --shutdown` in PowerShell.
+- `localhost` in the Windows browser reaches WSL, so the NiFi UI is https://localhost:8443/nifi.
+
+### 1C. Kafka, NiFi, project and Python packages (Mac and Windows/WSL)
+
+From your home folder, in Terminal (Mac) or the Ubuntu terminal (Windows):
+
+```bash
+cd ~
+
+# Kafka 4.3.2 -> ~/kafka   (~130 MB)
+curl -fLO https://archive.apache.org/dist/kafka/4.3.2/kafka_2.13-4.3.2.tgz
+tar -xzf kafka_2.13-4.3.2.tgz && mv kafka_2.13-4.3.2 ~/kafka && rm kafka_2.13-4.3.2.tgz
+
+# NiFi 2.13.0 -> ~/nifi   (~890 MB download, takes a while)
+curl -fLO https://archive.apache.org/dist/nifi/2.13.0/nifi-2.13.0-bin.zip
+unzip -q nifi-2.13.0-bin.zip && mv nifi-2.13.0 ~/nifi && rm nifi-2.13.0-bin.zip
+
+# The project (private repo: GitHub asks you to sign in; teammates must be added as collaborators)
+git clone https://github.com/Zeyad-Aboelsoud666/energy-monitoring-project.git
+cd energy-monitoring-project
+
+# Python 3.12 environment with PySpark 4.2.1 + kafka-python 2.2.15
+python3.12 -m venv .venv
+.venv/bin/pip install -r requirements.txt
+chmod +x scripts/*.sh
+```
+
+No git access? On GitHub use **Code → Download ZIP**, unzip it into your home folder, then run the last three
+commands inside it.
+
+### 1D. Test the setup
+
+```bash
+./scripts/check_setup.sh
+```
+
+Every line must say `OK` (the PostgreSQL login line appears once the server is running):
+
+```
+  OK       Java 21        (/opt/homebrew/opt/openjdk@21/...   or /usr/lib/jvm/java-21-openjdk-amd64)
+  OK       Python 3.12    (.venv)
+  OK       PySpark 4.2.1, kafka-python 2.2.15
+  OK       Kafka 4.3.2    (~/kafka)
+  OK       NiFi 2.13.0    (~/nifi)
+  OK       psql 16.x
+  OK       PostgreSQL login as <you>
+  OK       nc / curl / unzip
+All good. Next: ./scripts/start_all.sh
+```
+
+A `MISSING` line prints the command that fixes it.
+
+### What the scripts do for you
+
+- `start_all.sh` formats Kafka's KRaft storage on the first run (the course commands, with `bin/*.sh` instead
+  of `bin\windows\*.bat`):
+  ```bash
+  cd ~/kafka
+  KAFKA_CLUSTER_ID=$(bin/kafka-storage.sh random-uuid)
+  bin/kafka-storage.sh format --standalone -t $KAFKA_CLUSTER_ID -c config/server.properties
+  bin/kafka-server-start.sh config/server.properties
+  ```
+- It creates the `energy_db` database and its tables (`db/schema.sql`).
+- It sets the **NiFi login**: https://localhost:8443/nifi, user **`admin`**, password **`energyNifi2026`**
+  (`bin/nifi.sh set-single-user-credentials admin energyNifi2026`; change both in `scripts/env.sh` if you
+  want). Accept the self-signed certificate warning in the browser.
+
+> Keep the project in a folder **without spaces** in its path if you can (e.g. `~/energy-monitoring-project`).
 > `env.sh` works around a PySpark launcher bug with spaces, but other tools may not.
 
 ---
 
 ## 2. Run order (the demo)
 
-`./scripts/demo.sh` prints this run-book. Four terminals, all in the project folder:
+`./scripts/demo.sh` prints this run-book. Four terminals, all in the project folder (`cd ~/energy-monitoring-project`).
+On Windows these are four **Ubuntu** tabs in Windows Terminal (the `v` button → Ubuntu), and you open the NiFi UI in
+your normal Windows browser.
 
 | # | Terminal | Command | What you should see |
 |---|---|---|---|
@@ -189,7 +274,7 @@ were all standby loads, **0 false alarms**.
 
 | Problem | Fix |
 |---|---|
-| **`JAVA_HOME` not set / wrong Java** (`UnsupportedClassVersionError`, NiFi refuses to start) | `source scripts/env.sh` (picks JDK 21), or `export JAVA_HOME=$(/usr/libexec/java_home -v 21)` / the openjdk@21 path above. Check with `java -version` → 21. |
+| **`JAVA_HOME` not set / wrong Java** (`UnsupportedClassVersionError`, NiFi refuses to start) | `source scripts/env.sh` picks JDK 21 even when other versions are installed; `./scripts/check_setup.sh` shows which one. Not found → Mac: `brew install openjdk@21`; WSL/Ubuntu: `sudo apt install openjdk-21-jdk`. Check with `java -version` → 21. |
 | **`Could not find valid SPARK_HOME`** / **`/bin/spark-class: No such file or directory`** | `spark-submit` was run without `env.sh`, so it used the system `python3` (no PySpark). Use `./scripts/run_spark.sh` / `./scripts/run_batch.sh`, or run `source scripts/env.sh` first in that terminal. |
 | **Port 9092 already in use** | Another Kafka is running: `lsof -nP -iTCP:9092 -sTCP:LISTEN`, then `~/kafka/bin/kafka-server-stop.sh` or `kill <PID>`. |
 | **Port 8443 already in use** | Old NiFi: `~/nifi/bin/nifi.sh stop`; or change `nifi.web.https.port` in `~/nifi/conf/nifi.properties`. |
@@ -198,7 +283,11 @@ were all standby loads, **0 false alarms**.
 | **NiFi login fails** | `~/nifi/bin/nifi.sh set-single-user-credentials admin energyNifi2026` then `~/nifi/bin/nifi.sh restart`. Without it, the generated login is in `~/nifi/logs/nifi-app.log` (search `Generated Username`). Password needs ≥ 12 characters. Use `https://`, not `http://`. |
 | **NiFi processors stay invalid** | Controller services are disabled: group → Controller Services → enable all (or `python nifi/nifi_flow.py start`). |
 | **JDBC driver not found** (`No suitable driver`, `ClassNotFoundException: org.postgresql.Driver`) | `org.postgresql:postgresql:42.7.15` must be in `--packages` (it is in `SPARK_PACKAGES` in `env.sh`), and `driver` must be `org.postgresql.Driver` in `JDBC_PROPS`. |
-| **`psql: command not found`** | `postgresql@16` is keg-only: `source scripts/env.sh` or add `/opt/homebrew/opt/postgresql@16/bin` to PATH. |
+| **`psql: command not found`** | Mac: `postgresql@16` is keg-only, so `source scripts/env.sh` (adds it to PATH). WSL/Ubuntu: `sudo apt install postgresql`. |
+| **`password authentication failed for user ...`** / **`role ... does not exist`** (WSL/Ubuntu) | Create the role from section 1B: `sudo -u postgres psql -c "CREATE ROLE $USER LOGIN SUPERUSER PASSWORD 'energy2026';"`. Already exists with another password: `sudo -u postgres psql -c "ALTER ROLE $USER PASSWORD 'energy2026';"`. |
+| **`zsh: no such file or directory` / `\r: command not found` / `bad interpreter`** (Windows) | zsh missing → `sudo apt install zsh`. `\r` errors mean Windows line endings: clone inside Ubuntu (not with Git for Windows), or run `git config --global core.autocrlf false` and clone again. |
+| **`Permission denied` running `./scripts/...`** | `chmod +x scripts/*.sh` (happens after Download ZIP, or when the project is under `/mnt/c`). |
+| **NiFi UI does not open from the Windows browser** | Check NiFi is up inside Ubuntu: `curl -sk https://localhost:8443/nifi/ -o /dev/null && echo up`. If it is up, run `wsl --shutdown` in PowerShell, reopen Ubuntu and `./scripts/start_all.sh` again (restores localhost forwarding). |
 | **Spark shows no new windows / data "disappears"** | Data older than the watermark is dropped. If you replay with `--order file`, the early "future" rows push the watermark ahead. Use the default `--order time`, then reset (below). |
 | **Re-run from zero: reset checkpoints and consumer offsets** | `./scripts/reset_pipeline.sh` (stops NiFi flow, clears its queues + dedup cache, deletes/recreates topics = offsets gone, deletes `checkpoints/`, truncates tables). By hand: `rm -rf checkpoints/` and `~/kafka/bin/kafka-consumer-groups.sh --bootstrap-server localhost:9092 --group nifi-etl --reset-offsets --to-earliest --all-topics --execute` (NiFi must be stopped). |
 | **Everything is rejected as `duplicate_reading_id`** | You replayed the same data while NiFi still remembers the ids: `./scripts/reset_pipeline.sh` (or `python nifi/nifi_flow.py reset` then `start`). |
